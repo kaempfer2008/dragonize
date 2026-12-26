@@ -585,6 +585,9 @@ pub struct State {
     /// when the mouse is asleep; the UI must not block on it).
     attach_rx: Option<std::sync::mpsc::Receiver<std::result::Result<(crate::device::Device, crate::device::DeviceConfig), String>>>,
     attach_model: Option<&'static crate::models::Model>,
+    /// Background scan for poll_hotplug: scan() probes wireless dongles over
+    /// hidraw and can block for seconds when the mouse is asleep.
+    scan_rx: Option<std::sync::mpsc::Receiver<Vec<crate::device::Found>>>,
 }
 
 struct Hotplug {
@@ -664,6 +667,7 @@ impl State {
             hotplug: None,
             attach_rx: None,
             attach_model: None,
+            scan_rx: None,
         };
         st.load_kbd();
         st
@@ -886,11 +890,30 @@ impl State {
     fn poll_hotplug(&mut self) {
         use crate::device::*;
         let Some(h) = &mut self.hotplug else { return };
-        if self.busy.is_some() || h.last.elapsed() < std::time::Duration::from_secs(1) {
+        if self.busy.is_some() {
+            return;
+        }
+        if let Some(rx) = &self.scan_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.scan_rx = None;
+                self.handle_scan(found);
+            }
+            return;
+        }
+        if h.last.elapsed() < std::time::Duration::from_secs(1) {
             return;
         }
         h.last = Instant::now();
-        let found = scan();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.scan_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(scan());
+        });
+    }
+
+    fn handle_scan(&mut self, found: Vec<crate::device::Found>) {
+        use crate::device::*;
+        let Some(h) = &mut self.hotplug else { return };
         let sig = plug_sig(&found);
         let applied = crate::daemon::applied_at();
         // an open dialog or editor may refer to the current model: wait until it closes
