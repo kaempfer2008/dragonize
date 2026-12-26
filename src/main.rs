@@ -842,6 +842,10 @@ fn main() {
             let reported = cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0);
             let render_factor = if reported > 1.001 { reported } else { 1.2 };
             cc.egui_ctx.set_pixels_per_point(render_factor);
+            // with_inner_size above is physical pixels; restate the size in logical
+            // points so the viewport really is WIN_W x WIN_H (else the image
+            // overflows and is clipped on the right/bottom).
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIN_W as f32, WIN_H as f32)));
             Ok(Box::new(App { res, state, canvas: Canvas::new(WIN_W, WIN_H), tex: None, last_click: None, render_factor, mods: [false; 4] }))
         }),
     );
