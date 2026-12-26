@@ -981,7 +981,7 @@ impl Device {
             let k = n.min(56);
             let (id, size) = Self::report(k);
             let mut ok = None;
-            for attempt in 1..=20u64 {
+            for attempt in 1..=8u64 {
                 self.set_feature(&[id, 0xf2, addr as u8, (addr >> 8) as u8, k as u8], size)?;
                 std::thread::sleep(std::time::Duration::from_millis(4 * attempt));
                 let r = self.get_feature(id, size)?;

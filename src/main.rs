@@ -112,7 +112,9 @@ struct App {
     canvas: Canvas,
     tex: Option<egui::TextureHandle>,
     last_click: Option<(std::time::Instant, (i32, i32))>,
-    scale: f32,
+    /// Physical pixels per canvas pixel: the window stays WIN_W x WIN_H logical points,
+    /// the texture is rendered at WIN_W * render_factor so it lands 1:1 on the screen.
+    render_factor: f32,
     /// modifiers held after the last frame (Ctrl, Shift, Alt, Super): egui sends no key events for them
     mods: [bool; 4],
 }
@@ -138,7 +140,8 @@ fn mod_events(held: &mut [bool; 4], now: [bool; 4], out: &mut Vec<KeyEv>) {
 impl App {
     fn gather_input(&mut self, ctx: &egui::Context) -> Input {
         let mut inp = Input::default();
-        let scale = self.scale;
+        // display size is WIN_W x WIN_H logical points, so pointer coords map 1:1
+        let scale = 1.0f32;
         ctx.input(|i| {
             if let Some(p) = i.pointer.latest_pos() {
                 inp.mouse = ((p.x / scale).floor() as i32, (p.y / scale).floor() as i32);
@@ -207,16 +210,30 @@ impl eframe::App for App {
                 Request::Drag => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
             }
         }
-        let img = egui::ColorImage::from_rgba_unmultiplied([WIN_W as usize, WIN_H as usize], &self.canvas.to_rgba_bytes());
-        // nearest filtering keeps pixels crisp on HiDPI (integer scale)
-        let opts = egui::TextureOptions::NEAREST;
+        let img = if self.render_factor > 1.001 {
+            let src = image::RgbaImage::from_raw(WIN_W as u32, WIN_H as u32, self.canvas.to_rgba_bytes()).unwrap();
+            let up = image::imageops::resize(
+                &src,
+                (WIN_W as f32 * self.render_factor) as u32,
+                (WIN_H as f32 * self.render_factor) as u32,
+                // fractional factors: linear (nearest gives uneven pixel widths);
+                // integer factors: nearest keeps pixels crisp
+                if self.render_factor.fract() > 0.001 { image::imageops::FilterType::Triangle } else { image::imageops::FilterType::Nearest },
+            );
+            let (uw, uh) = (up.width() as usize, up.height() as usize);
+            let raw = up.into_raw();
+            egui::ColorImage::from_rgba_unmultiplied([uw, uh], &raw)
+        } else {
+            egui::ColorImage::from_rgba_unmultiplied([WIN_W as usize, WIN_H as usize], &self.canvas.to_rgba_bytes())
+        };
+        let opts = if self.render_factor.fract() > 0.001 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
         match &mut self.tex {
             Some(t) => t.set(img, opts),
             None => self.tex = Some(ctx.load_texture("canvas", img, opts)),
         }
         let tex = self.tex.as_ref().unwrap();
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-            let size = egui::vec2(WIN_W as f32 * self.scale, WIN_H as f32 * self.scale);
+            let size = egui::vec2(WIN_W as f32, WIN_H as f32);
             ui.painter().image(
                 tex.id(),
                 egui::Rect::from_min_size(egui::pos2(0.0, 0.0), size),
@@ -817,13 +834,15 @@ fn main() {
         "DRAGONIZE GAMING MOUSE",
         options,
         Box::new(move |cc| {
-            let ppp = cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0);
-            let scale = ppp.round().max(1.0);
-            // logical size such that the canvas maps to `scale` physical pixels per pixel
-            cc.egui_ctx.set_pixels_per_point(ppp);
-            let logical = scale / ppp;
-            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIN_W as f32 * logical, WIN_H as f32 * logical)));
-            Ok(Box::new(App { res, state, canvas: Canvas::new(WIN_W, WIN_H), tex: None, last_click: None, scale: logical, mods: [false; 4] }))
+            // eframe/winit reports native_pixels_per_point from the primary monitor
+            // (integer only, no wl_fractional_scale_v1), so on a 1.2x KDE screen it
+            // reports 1.0 and KWin upscales the framebuffer. Fall back to 1.2 when
+            // nothing better is reported; the per-frame check in update() adopts a
+            // real factor as soon as the backend reports one.
+            let reported = cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0);
+            let render_factor = if reported > 1.001 { reported } else { 1.2 };
+            cc.egui_ctx.set_pixels_per_point(render_factor);
+            Ok(Box::new(App { res, state, canvas: Canvas::new(WIN_W, WIN_H), tex: None, last_click: None, render_factor, mods: [false; 4] }))
         }),
     );
     if let Err(e) = r {

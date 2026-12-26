@@ -581,6 +581,10 @@ pub struct State {
     screen: Option<std::sync::mpsc::Receiver<Result<Option<u8>, String>>>,
     /// Live window: follows devices being plugged in and out (None for screenshots and --no-device).
     hotplug: Option<Hotplug>,
+    /// attach_device reading the mouse in the background (the dongle can take seconds
+    /// when the mouse is asleep; the UI must not block on it).
+    attach_rx: Option<std::sync::mpsc::Receiver<std::result::Result<(crate::device::Device, crate::device::DeviceConfig), String>>>,
+    attach_model: Option<&'static crate::models::Model>,
 }
 
 struct Hotplug {
@@ -658,6 +662,8 @@ impl State {
             kdev: None,
             screen: None,
             hotplug: None,
+            attach_rx: None,
+            attach_model: None,
         };
         st.load_kbd();
         st
@@ -742,14 +748,29 @@ impl State {
             }
             return;
         }
-        match Device::open(&f).and_then(|d| read_config(&d).map(|c| (d, c))) {
+        // Read the mouse in the background: over the 2.4 GHz dongle a sleeping
+        // mouse answers only after seconds of retries, and the UI must stay live.
+        // The result is applied by poll_attach() in frame().
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.attach_rx = Some(rx);
+        self.attach_model = Some(f.model);
+        std::thread::spawn(move || {
+            let r = Device::open(&f).and_then(|d| read_config(&d).map(|c| (d, c))).map_err(|e| e.to_string());
+            let _ = tx.send(r);
+        });
+    }
+
+    fn finish_attach(&mut self, result: std::result::Result<(crate::device::Device, crate::device::DeviceConfig), String>) {
+        use crate::device::{apply_light10, apply_to_profile_with, macros_from_device, name_held_macros};
+        let Some(model) = self.attach_model else { return };
+        match result {
             Ok((d, cfg)) => {
                 // xyui mice report nothing: the UI's profiles stay what Apply sends
-                if !f.model.write_only() {
+                if !model.write_only() {
                     self.macros = macros_from_device(&cfg, &self.macros);
                     for (i, dp) in cfg.profiles.iter().enumerate() {
                         // block 1 holds a copy of the selected profile: profile 1 stays as saved
-                        if i == 0 && cfg.active != 0 && f.model.single_live_profile() {
+                        if i == 0 && cfg.active != 0 && model.single_live_profile() {
                             continue;
                         }
                         apply_to_profile_with(dp, &mut self.profiles[i], &self.macros);
@@ -759,10 +780,18 @@ impl State {
                     self.cur = (cfg.active as usize).min(4);
                 }
                 self.saved = self.profiles.clone();
-                self.flash(format!("{}: {}", f.model.name, d.path.display()));
+                self.flash(format!("{}: {}", model.name, d.path.display()));
                 self.device = Some((d, cfg));
             }
-            Err(e) => self.flash(format!("{}: {e}", f.model.name)),
+            Err(e) => self.flash(format!("{}: {e}", model.name)),
+        }
+    }
+
+    fn poll_attach(&mut self) {
+        let Some(rx) = &self.attach_rx else { return };
+        if let Ok(r) = rx.try_recv() {
+            self.attach_rx = None;
+            self.finish_attach(r);
         }
     }
 
@@ -1261,6 +1290,7 @@ impl State {
             self.press_at = Some(inp.mouse);
         }
         self.inp = inp;
+        self.poll_attach();
         self.poll_hotplug();
         self.poll_device_live();
         cv.clear();
