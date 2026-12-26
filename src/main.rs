@@ -195,6 +195,12 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // native_pixels_per_point() at creation reports 1.0 (window not yet
+        // shown); the real factor only arrives with the first input event.
+        let ppp = ctx.input(|i| i.pixels_per_point());
+        if (ppp - self.render_factor).abs() > 0.01 {
+            self.render_factor = ppp.max(1.0);
+        }
         if std::env::var("DRAGONIZE_DEBUG_GEOM").is_ok() {
             ctx.input(|i| eprintln!("GEOM screen_rect={:?} pixels_per_point={}", i.screen_rect, i.pixels_per_point()));
         }
@@ -219,9 +225,9 @@ impl eframe::App for App {
                 &src,
                 (WIN_W as f32 * self.render_factor) as u32,
                 (WIN_H as f32 * self.render_factor) as u32,
-                // fractional factors: linear (nearest gives uneven pixel widths);
+                // fractional factors: lanczos3 (triangle left visible blur at 1.2x);
                 // integer factors: nearest keeps pixels crisp
-                if self.render_factor.fract() > 0.001 { image::imageops::FilterType::Triangle } else { image::imageops::FilterType::Nearest },
+                if self.render_factor.fract() > 0.001 { image::imageops::FilterType::Lanczos3 } else { image::imageops::FilterType::Nearest },
             );
             let (uw, uh) = (up.width() as usize, up.height() as usize);
             let raw = up.into_raw();
