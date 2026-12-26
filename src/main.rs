@@ -195,6 +195,9 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if std::env::var("DRAGONIZE_DEBUG_GEOM").is_ok() {
+            ctx.input(|i| eprintln!("GEOM screen_rect={:?} pixels_per_point={}", i.screen_rect, i.pixels_per_point()));
+        }
         let inp = self.gather_input(ctx);
         self.state.frame(&self.res, &mut self.canvas, inp);
         if self.state.lang_changed {
@@ -216,9 +219,8 @@ impl eframe::App for App {
                 &src,
                 (WIN_W as f32 * self.render_factor) as u32,
                 (WIN_H as f32 * self.render_factor) as u32,
-                // fractional factors: linear (nearest gives uneven pixel widths);
-                // integer factors: nearest keeps pixels crisp
-                if self.render_factor.fract() > 0.001 { image::imageops::FilterType::Triangle } else { image::imageops::FilterType::Nearest },
+                // nearest keeps the pixel-art canvas crisp; linear blurs it
+                image::imageops::FilterType::Nearest,
             );
             let (uw, uh) = (up.width() as usize, up.height() as usize);
             let raw = up.into_raw();
@@ -226,7 +228,7 @@ impl eframe::App for App {
         } else {
             egui::ColorImage::from_rgba_unmultiplied([WIN_W as usize, WIN_H as usize], &self.canvas.to_rgba_bytes())
         };
-        let opts = if self.render_factor.fract() > 0.001 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
+        let opts = egui::TextureOptions::NEAREST;
         match &mut self.tex {
             Some(t) => t.set(img, opts),
             None => self.tex = Some(ctx.load_texture("canvas", img, opts)),
@@ -834,18 +836,15 @@ fn main() {
         "DRAGONIZE GAMING MOUSE",
         options,
         Box::new(move |cc| {
-            // eframe/winit reports native_pixels_per_point from the primary monitor
-            // (integer only, no wl_fractional_scale_v1), so on a 1.2x KDE screen it
-            // reports 1.0 and KWin upscales the framebuffer. Fall back to 1.2 when
-            // nothing better is reported; the per-frame check in update() adopts a
-            // real factor as soon as the backend reports one.
+            // The backend reports the true (fractional) native factor, so use it
+            // as-is and never touch set_pixels_per_point (in this egui version it
+            // multiplies the zoom instead of setting an absolute factor, which
+            // turned 1.2 into 1.44 and shrank the viewport to 662x521).
             let reported = cc.egui_ctx.native_pixels_per_point().unwrap_or(1.0);
-            let render_factor = if reported > 1.001 { reported } else { 1.2 };
-            cc.egui_ctx.set_pixels_per_point(render_factor);
-            // with_inner_size above is physical pixels; restate the size in logical
-            // points so the viewport really is WIN_W x WIN_H (else the image
-            // overflows and is clipped on the right/bottom).
-            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIN_W as f32, WIN_H as f32)));
+            let render_factor = if reported > 1.001 { reported } else { 1.0 };
+            // with_inner_size above is physical pixels; restate it in physical
+            // pixels for the chosen factor so the logical viewport is WIN_W x WIN_H.
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIN_W as f32 * render_factor, WIN_H as f32 * render_factor)));
             Ok(Box::new(App { res, state, canvas: Canvas::new(WIN_W, WIN_H), tex: None, last_click: None, render_factor, mods: [false; 4] }))
         }),
     );
