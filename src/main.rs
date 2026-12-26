@@ -219,8 +219,9 @@ impl eframe::App for App {
                 &src,
                 (WIN_W as f32 * self.render_factor) as u32,
                 (WIN_H as f32 * self.render_factor) as u32,
-                // nearest keeps the pixel-art canvas crisp; linear blurs it
-                image::imageops::FilterType::Nearest,
+                // fractional factors: linear (nearest gives uneven pixel widths);
+                // integer factors: nearest keeps pixels crisp
+                if self.render_factor.fract() > 0.001 { image::imageops::FilterType::Triangle } else { image::imageops::FilterType::Nearest },
             );
             let (uw, uh) = (up.width() as usize, up.height() as usize);
             let raw = up.into_raw();
@@ -228,7 +229,7 @@ impl eframe::App for App {
         } else {
             egui::ColorImage::from_rgba_unmultiplied([WIN_W as usize, WIN_H as usize], &self.canvas.to_rgba_bytes())
         };
-        let opts = egui::TextureOptions::NEAREST;
+        let opts = if self.render_factor.fract() > 0.001 { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
         match &mut self.tex {
             Some(t) => t.set(img, opts),
             None => self.tex = Some(ctx.load_texture("canvas", img, opts)),
