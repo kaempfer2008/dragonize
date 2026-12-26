@@ -271,9 +271,21 @@ fn decode(model: &Model, flash: &[u8], shortcuts: &[Vec<u8>]) -> DeviceProfile {
         let o = 0xc + 4 * i;
         *s = [(i < n) as u8, flash[o], flash[o + 2], flash[o + 1], flash[o + 2]];
     }
-    let buttons = model.buttons.iter().map(|b| {
+    let buttons = model.buttons.iter().enumerate().map(|(i, b)| {
         let o = 0x60 + 4 * b.off as usize;
         let f = [flash[o], flash[o + 1], flash[o + 2], 0];
+        // unassigned DPI buttons still act as DPI +/- in firmware: when the
+        // flash holds zeros but the model default for this button is a DPI
+        // function, show the default instead of "Disabled"
+        let f = if f == [0, 0, 0, 0] {
+            model.defaults.get(i).copied().and_then(|d| {
+                let bytes = d.to_le_bytes();
+                // Compx DPI functions: [2, 1|2|3, ..]
+                (bytes[0] == 2 && (1..=3).contains(&bytes[1])).then_some(bytes)
+            }).unwrap_or(f)
+        } else {
+            f
+        };
         match shortcuts.get(b.off as usize).and_then(|s| shortcut_key(s)) {
             Some((m, u)) if f[0] == 5 => [5, m, u, 1],
             _ => f,
