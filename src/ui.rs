@@ -759,7 +759,16 @@ impl State {
         self.attach_rx = Some(rx);
         self.attach_model = Some(f.model);
         std::thread::spawn(move || {
-            let r = Device::open(&f).and_then(|d| read_config(&d).map(|c| (d, c))).map_err(|e| e.to_string());
+            // a sleeping wireless mouse answers only after a few wake packets:
+            // retry the whole read instead of giving up on the first timeout
+            let mut r = Device::open(&f).and_then(|d| read_config(&d).map(|c| (d, c))).map_err(|e| e.to_string());
+            for _ in 0..7 {
+                if r.is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                r = Device::open(&f).and_then(|d| read_config(&d).map(|c| (d, c))).map_err(|e| e.to_string());
+            }
             let _ = tx.send(r);
         });
     }
