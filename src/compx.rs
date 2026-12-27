@@ -995,8 +995,8 @@ mod tests {
     include!("compx_driver_macros.in");
 
     /// The light bar (a0..a8) and DPI light (4c..53) as ProtocolDataParser reads them and
-    /// ProtocolDataUpdate writes them: each value with its check byte, nothing written when the
-    /// window shows what the mouse holds.
+    /// ProtocolDataUpdate writes them: each value with its check byte, nothing written when
+    /// the window shows what the mouse holds.
     #[test]
     fn every_compx_light_key_is_a_compx_mouse() {
         for k in BAR_KEYS.iter().chain(DPI_LIGHT_KEYS) {

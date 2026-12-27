@@ -1691,33 +1691,71 @@ impl State {
         let range = |sec: &str, n: u8, mk: fn(u8) -> Func| -> Vec<MenuItem> {
             (1..=n).map(|i| MenuItem::leaf(s.g(sec, i as u32), MenuAct::Set(mk(i)))).collect()
         };
+        // only offer what this model can encode: an entry whose encode_func returns
+        // None would silently keep the button's old bytes on Apply
+        let can = |f: &Func| crate::device::encode_func(f).is_some();
         let mut mac = vec![MenuItem { label: s.g("MACRO", 1), act: Some(MenuAct::MacroManager), sub: Vec::new(), arrow: true }];
         for m in &self.macros {
             mac.push(MenuItem::leaf(m.name.clone(), MenuAct::Set(Func::Macro(m.name.clone()))));
         }
-        let mut v = vec![
-            MenuItem::leaf(fs(1), MenuAct::Set(Func::Click)),
-            MenuItem::leaf(fs(2), MenuAct::Set(Func::Menu)),
-            MenuItem::leaf(fs(3), MenuAct::Set(Func::Middle)),
-            MenuItem::leaf(fs(4), MenuAct::Set(Func::Forward)),
-            MenuItem::leaf(fs(5), MenuAct::Set(Func::Back)),
-            MenuItem::leaf(fs(6), MenuAct::AssignKey),
-            MenuItem::leaf(fs(7), MenuAct::Combo),
-            MenuItem::sub(fs(8), range("BASIC", 8, Func::Basic)),
-            MenuItem::sub(fs(9), range("ADVANCED", 14, Func::Advanced)),
-            MenuItem::sub(fs(10), range("MEDIA", 8, Func::Media)),
-            MenuItem::sub(fs(100), mac),
-            MenuItem::leaf(fs(12), MenuAct::FireKey),
-            MenuItem::sub(fs(13), range("DPI", 3, Func::Dpi)),
-            MenuItem::leaf(fs(14), MenuAct::Set(Func::ProfileSwitch)),
-            MenuItem::sub(fs(15), range("RATE", 2, Func::Rate)),
-            MenuItem::leaf(s.g("SCROLL", 3), MenuAct::Set(Func::LightSwitch)),
-        ];
-        if crate::models::current().is_wheel(b) {
-            v.push(MenuItem::leaf(s.g("SCROLL", 1), MenuAct::Set(Func::ScrollUp)));
-            v.push(MenuItem::leaf(s.g("SCROLL", 2), MenuAct::Set(Func::ScrollDown)));
+        let mut v = Vec::new();
+        if can(&Func::Click) {
+            v.push(MenuItem::leaf(fs(1), MenuAct::Set(Func::Click)));
         }
-        v.push(MenuItem::leaf(fs(16), MenuAct::Set(Func::Disabled)));
+        if can(&Func::Menu) {
+            v.push(MenuItem::leaf(fs(2), MenuAct::Set(Func::Menu)));
+        }
+        if can(&Func::Middle) {
+            v.push(MenuItem::leaf(fs(3), MenuAct::Set(Func::Middle)));
+        }
+        if can(&Func::Forward) {
+            v.push(MenuItem::leaf(fs(4), MenuAct::Set(Func::Forward)));
+        }
+        if can(&Func::Back) {
+            v.push(MenuItem::leaf(fs(5), MenuAct::Set(Func::Back)));
+        }
+        if can(&Func::Key("A".into())) {
+            v.push(MenuItem::leaf(fs(6), MenuAct::AssignKey));
+        }
+        if can(&Func::Combo("CTRL+A".into())) {
+            v.push(MenuItem::leaf(fs(7), MenuAct::Combo));
+        }
+        if can(&Func::Basic(1)) {
+            v.push(MenuItem::sub(fs(8), range("BASIC", 8, Func::Basic)));
+        }
+        if can(&Func::Advanced(1)) {
+            v.push(MenuItem::sub(fs(9), range("ADVANCED", 14, Func::Advanced)));
+        }
+        if can(&Func::Media(1)) {
+            v.push(MenuItem::sub(fs(10), range("MEDIA", 8, Func::Media)));
+        }
+        v.push(MenuItem::sub(fs(100), mac));
+        if can(&Func::FireKey(FireKey::default())) {
+            v.push(MenuItem::leaf(fs(12), MenuAct::FireKey));
+        }
+        if can(&Func::Dpi(1)) {
+            v.push(MenuItem::sub(fs(13), range("DPI", 3, Func::Dpi)));
+        }
+        if can(&Func::ProfileSwitch) {
+            v.push(MenuItem::leaf(fs(14), MenuAct::Set(Func::ProfileSwitch)));
+        }
+        if can(&Func::Rate(1)) {
+            v.push(MenuItem::sub(fs(15), range("RATE", 2, Func::Rate)));
+        }
+        if can(&Func::LightSwitch) {
+            v.push(MenuItem::leaf(s.g("SCROLL", 3), MenuAct::Set(Func::LightSwitch)));
+        }
+        if crate::models::current().is_wheel(b) {
+            if can(&Func::ScrollUp) {
+                v.push(MenuItem::leaf(s.g("SCROLL", 1), MenuAct::Set(Func::ScrollUp)));
+            }
+            if can(&Func::ScrollDown) {
+                v.push(MenuItem::leaf(s.g("SCROLL", 2), MenuAct::Set(Func::ScrollDown)));
+            }
+        }
+        if can(&Func::Disabled) {
+            v.push(MenuItem::leaf(fs(16), MenuAct::Set(Func::Disabled)));
+        }
         v
     }
 
@@ -4918,6 +4956,40 @@ mod tests {
         h.frame(h.at(mx + 40, my + 12 * MENU_ITEM_H + 8));
         h.click(mx + MENU_W + 40, my + 12 * MENU_ITEM_H + 2 * MENU_ITEM_H + 8);
         assert_eq!(h.st.profiles[0].buttons[4], Func::Dpi(3));
+    }
+
+    /// The M991's menu must not offer functions its firmware cannot encode (Light
+    /// toggle, profile switch, rate, basic/advanced/media, fire key): picking one
+    /// used to report success while the button kept its old bytes.
+    #[test]
+    fn compx_button_menu_only_offers_encodable_functions() {
+        let mut h = H::new("menu");
+        crate::models::set_current(crate::models::by_key("m991rgb-pro").unwrap());
+        let strs = Strings::load(Lang::En);
+        let menu = h.st.button_menu(&strs, 0);
+        fn collect<'a>(items: &'a [MenuItem], out: &mut Vec<&'a MenuAct>) {
+            for m in items {
+                if let Some(a) = &m.act {
+                    out.push(a);
+                }
+                collect(&m.sub, out);
+            }
+        }
+        let mut acts = Vec::new();
+        collect(&menu, &mut acts);
+        let has = |p: &dyn Fn(&MenuAct) -> bool| acts.iter().any(|a| p(a));
+        assert!(has(&|a| matches!(a, MenuAct::Set(Func::Click))));
+        assert!(has(&|a| matches!(a, MenuAct::Set(Func::Dpi(1)))));
+        assert!(has(&|a| matches!(a, MenuAct::Set(Func::Disabled))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::LightSwitch))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::ProfileSwitch))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Rate(_)))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Basic(_)))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Advanced(_)))));
+        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Media(_)))));
+        assert!(!has(&|a| matches!(a, MenuAct::FireKey)));
+        assert!(has(&|a| matches!(a, MenuAct::AssignKey)));
+        assert!(has(&|a| matches!(a, MenuAct::Combo)));
     }
 
     #[test]
