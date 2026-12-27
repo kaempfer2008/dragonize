@@ -384,7 +384,9 @@ pub fn read_config(d: &Device) -> std::io::Result<DeviceConfig> {
 
 pub fn write_config(d: &Device, new: &DeviceConfig, current: &DeviceConfig) -> std::io::Result<DeviceConfig> {
     let model = d.found.model;
-    let (n, c) = (&new.profiles[0], &current.profiles[0]);
+    // the device holds one configuration: write the selected UI profile, not always
+    // profile 1 (current is the device's single config, duplicated into all slots)
+    let (n, c) = (&new.profiles[new.active as usize % 5], &current.profiles[0]);
     let (f, shortcuts) = encode(model, n);
     let (cf, cshort) = encode(model, c);
     for (addr, bytes) in &shortcuts {
