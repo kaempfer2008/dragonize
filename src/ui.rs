@@ -1740,7 +1740,12 @@ impl State {
             v.push(MenuItem::leaf(fs(14), MenuAct::Set(Func::ProfileSwitch)));
         }
         if can(&Func::Rate(1)) {
-            v.push(MenuItem::sub(fs(15), range("RATE", 2, Func::Rate)));
+            if crate::models::current().is_compx() {
+                // the firmware's one polling-rate function cycles all rates
+                v.push(MenuItem::leaf(s.g("RATE", 3), MenuAct::Set(Func::Rate(1))));
+            } else {
+                v.push(MenuItem::sub(fs(15), range("RATE", 2, Func::Rate)));
+            }
         }
         if can(&Func::LightSwitch) {
             v.push(MenuItem::leaf(s.g("SCROLL", 3), MenuAct::Set(Func::LightSwitch)));
