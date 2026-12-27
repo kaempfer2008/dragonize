@@ -4981,9 +4981,9 @@ mod tests {
         assert!(has(&|a| matches!(a, MenuAct::Set(Func::Click))));
         assert!(has(&|a| matches!(a, MenuAct::Set(Func::Dpi(1)))));
         assert!(has(&|a| matches!(a, MenuAct::Set(Func::Disabled))));
+        assert!(has(&|a| matches!(a, MenuAct::Set(Func::Rate(1)))));
         assert!(!has(&|a| matches!(a, MenuAct::Set(Func::LightSwitch))));
         assert!(!has(&|a| matches!(a, MenuAct::Set(Func::ProfileSwitch))));
-        assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Rate(_)))));
         assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Basic(_)))));
         assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Advanced(_)))));
         assert!(!has(&|a| matches!(a, MenuAct::Set(Func::Media(_)))));

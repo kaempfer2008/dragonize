@@ -946,6 +946,8 @@ pub fn encode_func(f: &Func) -> Option<[u8; 4]> {
         Func::Dpi(1) => [2, 1, 0, 0],
         Func::Dpi(2) => [2, 2, 0, 0],
         Func::Dpi(3) => [2, 3, 0, 0],
+        // the firmware's one polling-rate function cycles 125 -> 250 -> 500 -> 1000 -> 125
+        Func::Rate(_) => [7, 0, 0, 0],
         Func::Key(k) => [5, 0, crate::device::key_usage(k)?, 1],
         Func::Combo(spec) => {
             let parts: Vec<&str> = spec.split('+').collect();
@@ -972,6 +974,7 @@ pub fn decode_func(b: [u8; 4]) -> Option<Func> {
         [2, 1, ..] => Func::Dpi(1),
         [2, 2, ..] => Func::Dpi(2),
         [2, 3, ..] => Func::Dpi(3),
+        [7, ..] => Func::Rate(1),
         [5, 0, k, 1] => Func::Key(crate::device::usage_key(k)),
         [5, mask, k, 1] => {
             let mut spec = String::new();
@@ -993,6 +996,14 @@ pub fn decode_func(b: [u8; 4]) -> Option<Func> {
 mod tests {
 
     include!("compx_driver_macros.in");
+
+    /// The polling-rate switch (type 7) round-trips through Func::Rate.
+    #[test]
+    fn polling_rate_switch_round_trips() {
+        assert_eq!(encode_func(&Func::Rate(1)), Some([7, 0, 0, 0]));
+        assert_eq!(encode_func(&Func::Rate(2)), Some([7, 0, 0, 0]));
+        assert_eq!(decode_func([7, 0, 0, 0]), Some(Func::Rate(1)));
+    }
 
     /// The light bar (a0..a8) and DPI light (4c..53) as ProtocolDataParser reads them and
     /// ProtocolDataUpdate writes them: each value with its check byte, nothing written when
